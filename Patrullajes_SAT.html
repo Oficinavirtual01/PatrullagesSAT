@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SAT – Sistema de Análisis Territorial</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" rel="stylesheet"/>
+<style>
+  :root { --sat-muted:#6c757d; --sat-brand:#0d6efd; }
+  body { font-size: 0.9rem; background:#f8f9fa; }
+  .map-container { height: 440px; margin-bottom:16px; }
+  .brand { font-weight:700; }
+  .subtle { color: var(--sat-muted); }
+  footer { font-size:0.8rem; text-align:center; margin:24px 0 8px; color:#666; }
+  .btn-whatsapp { background:#25d366; color:white; font-weight:bold; }
+  .badge-kpi { font-weight:600; font-size:.9rem; }
+  .row-gap { row-gap: .75rem; }
+  .table-sm td, .table-sm th { vertical-align: top; }
+  .btn-toggle { min-width: 135px; }
+</style>
+</head>
+<body class="container py-3">
+
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+    <h4 class="m-0 brand">SAT – Sistema de Análisis Territorial <sup>©</sup></h4>
+    <div class="text-end">
+      <div class="small">Oficina Virtual de Estadísticas y Análisis Delictual y Operacional</div>
+      <div class="small">Corte: <span class="subtle">28/08/2025 14:09</span></div>
+    </div>
+  </div>
+
+  <div class="d-flex flex-wrap gap-2 mb-3">
+    <span class="badge bg-primary badge-kpi">Alertas: <span id="kpiAlertas">11</span></span>
+    <span class="badge bg-secondary badge-kpi">Eventos: <span id="kpiEventos">44</span></span>
+  </div>
+
+  <!-- FILTROS -->
+  <div class="row row-gap mb-2">
+    <div class="col-6 col-md-3">
+      <label class="form-label">Desde</label>
+      <input type="date" id="fDesde" class="form-control form-control-sm">
+    </div>
+    <div class="col-6 col-md-3">
+      <label class="form-label">Hasta</label>
+      <input type="date" id="fHasta" class="form-control form-control-sm">
+    </div>
+    <div class="col-6 col-md-3">
+      <label class="form-label">Comisaría</label>
+      <select id="fComis" class="form-select form-select-sm"><option value="">(todas)</option></select>
+    </div>
+    <div class="col-6 col-md-3">
+      <label class="form-label">Franja</label>
+      <select id="fFranja" class="form-select form-select-sm">
+        <option value="">(todas)</option>
+        <!-- >>> AJUSTE: solo 4 franjas fijas -->
+        <option>Madrugada</option>
+        <option>Mañana</option>
+        <option>Tarde</option>
+        <option>Noche</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- MAPA -->
+  <div id="map" class="map-container border rounded"></div>
+
+  <!-- TOGGLES -->
+  <div class="d-flex flex-wrap gap-2 mb-3">
+    <button class="btn btn-sm btn-outline-secondary btn-toggle" id="btnBase">🗺️ OSM</button>
+    <button class="btn btn-sm btn-outline-secondary btn-toggle" id="btnHybrid">🛰️ Satélite + Calles</button>
+    <button class="btn btn-sm btn-outline-primary btn-toggle" id="btnHeat">🔥 Heatmap ON/OFF</button>
+    <button class="btn btn-sm btn-outline-dark btn-toggle" id="btnPolys">⬛ Polígonos ON/OFF</button>
+    <button class="btn btn-sm btn-outline-primary btn-toggle" id="btnCircles">🔵 Círculos ON/OFF</button>
+    <button class="btn btn-sm btn-outline-danger btn-toggle" id="btnDelitos">🔴 Delitos Estudio ON/OFF</button>
+    <button class="btn btn-sm btn-outline-danger btn-toggle" id="btn7d">🗓️ Delitos 7 días</button>
+    <button class="btn btn-sm btn-outline-danger btn-toggle" id="btn15d">🗓️ Delitos 15 días</button>
+  </div>
+
+  <!-- TABLA -->
+  <div class="table-responsive">
+    <table class="table table-striped table-sm">
+      <thead>
+        <tr>
+          <th>Comisaría</th><th>Distrito</th><th>Zona</th><th>Franja</th>
+          <th>Rango</th><th>Radio (m)</th><th>Eventos</th><th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+
+  <footer>
+    © SAT – Sistema de Análisis Territorial | Of. Ppal Lic. Sebastián González – JPDS I
+  </footer>
+
+  <!-- Libs -->
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/wellknown@0.5.0/wellknown.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+
+  <script>
+  // ===== Datos inyectados desde Apps Script =====
+  const DATA = [{"Alerta_ID":"ALR_500m_18/08/2025_-32.87235_-68.83913_4 // Zona Fray Inalican 338","Fecha":"2025-08-18T03:00:00.000Z","Día":"Domingo (25%)","Franja":"🌆 Noche (50%)","Rango_horario_total":"06:20–18:10","Rango_operativo_SAT":"18:00–23:59","Radio_m":500,"Cantidad_eventos":4,"Comisaria":"Cria__4","Distrito":"Capital","Zona_centroide":"Fray Inalican 338","Calles_triangulacion":"Félix Bogado 420 / Carlos Pellegrini 445 / Gutenberg 290 / 9 de Julio 2500","Link_GMaps_URL":"https://www.google.com/maps/dir/-32.870063,-68.839984/-32.872752,-68.841552/-32.873126,-68.838528/-32.873442,-68.836455","Link_Patrullaje_URL":"","Confiabilidad_leyenda":"Media (patrón moderado / posible dispersión)","Poligono_WKT":"POLYGON((-68.841552 -32.872752, -68.836455 -32.873442, -68.839984 -32.870063, -68.841552 -32.872752))","Centroide_lat":-32.87234575,"Centroide_lng":-68.83912975},{"Alerta_ID":"ALR_500m_18/08/2025_-32.88712_-68.83903_6 // Zona Necochea 75","Fecha":"2025-08-18T03:00:00.000Z","Día":"Lunes (33%)","Franja":"☀️ Tarde (67%)","Rango_horario_total":"12:10–01:30","Rango_operativo_SAT":"12:00–17:59","Radio_m":500,"Cantidad_eventos":6,"Comisaria":"Cria__3","Distrito":"Capital","Zona_centroide":"Necochea 75","Calles_triangulacion":"Avenida San Martín 1241 / Lavalle 1 / Avenida San Martín 1323 / Avenida Las Heras 300 / Buenos Aires 20 / Avenida San Martín 1665","Link_GMaps_URL":"https://www.google.com/maps/dir/-32.88909,-68.838913/-32.888357,-68.838806/-32.888233,-68.838533/-32.885734,-68.842364/-32.887421,-68.838093/-32.883877,-68.837494","Link_Patrullaje_URL":"","Confiabilidad_leyenda":"Media (patrón moderado / posible dispersión)","Poligono_WKT":"POLYGON((-68.842364 -32.885734, -68.838913 -32.88909, -68.838093 -32.887421, -68.837494 -32.883877, -68.842364 -32.885734))","Centroide_lat":-32.88711866666666,"Centroide_lng":-68.83903383333335},{"Alerta_ID":"ALR_500m_20/08/2025_-32.89520_-68.84460_3 // Zona Patricias Mendocinas 605","Fecha":"2025-08-20T03:00:00.000Z","Día":"Miércoles (67%)","Franja":"🌤️ Mañana (67%)","Rango_horario_total":"05:30–09:15","Rango_operativo_SAT":"06:00–11:59","Radio_m":500,"Cantidad_eventos":3,"Comisaria":"Cria__2","Distrito":"Capital","Zona_centroide":"Patricias Mendocinas 605","Calles_triangulacion":"Patricias Mendocinas 564 / Patricias Mendocinas 651 / Patricias Mendocinas 605","Link_GMaps_URL":"https://www.google.com/maps/dir/-32.895655,-68.845022/-32.894911,-68.844305/-32.89504,-68.844487","Link_Patrullaje_URL":"","Confiabilidad_leyenda":"Media (patrón moderado / posible dispersión)","Poligono_WKT":"POLYGON((-68.845022 -32.895655, -68.844305 -32.894911, -68.844487 -32.89504, -68.845022 -32.895655))","Centroide_lat":-32.895202000000005,"Centroide_lng":-68.84460466666667},{"Alerta_ID":"ALR_500m_20/08/2025_-32.88816_-68.83575_6 // Zona Rioja 1350","Fecha":"2025-08-20T03:00:00.000Z","Día":"Lunes (33%)","Franja":"🌆 Noche (50%)","Rango_horario_total":"21:30–14:30","Rango_operativo_SAT":"18:00–23:59","Radio_m":500,"Cantidad_eventos":6,"Comisaria":"Cria__3","Distrito":"Capital","Zona_centroide":"Rioja 1350","Calles_triangulacion":"Catamarca 40 / Buenos Aires 536 / Buenos Aires 258 / Lavalle 102 / Lavalle 45 / Buenos Aires 156","Link_GMaps_URL":"https://www.google.com/maps/dir/-32.889452,-68.838329/-32.887474,-68.830761/-32.88743,-68.834674/-32.88849,-68.836873/-32.88884,-68.837773/-32.887292,-68.836117","Link_Patrullaje_URL":"","Confiabilidad_leyenda":"Media (patrón moderado / posible dispersión)","Poligono_WKT":"POLYGON((-68.838329 -32.889452, -68.830761 -32.887474, -68.836117 -32.887292, -68.837773 -32.88884, -68.838329 -32.889452))","Centroide_lat":-32.888163,"Centroide_lng":-68.8357545},{"Alerta_ID":"ALR_500m_20/08/2025_-32.88311_-68.83203_4 // Zona José Federico Moreno 1751","Fecha":"2025-08-20T03:00:00.000Z","Día":"Viernes (50%)","Franja":"🌆 Noche (50%)","Rango_horario_total":"19:30–11:00","Rango_operativo_SAT":"18:00–23:59","Radio_m":500,"Cantidad_eventos":4,"Comisaria":"Cria__3","Distrito":"Capital","Zona_centroide":"José Federico Moreno 1751","Calles_triangulacion":"Salta 1771 / Córdoba 403 / San Luis 599 / José Federico Moreno 1907","Link_GMaps_URL":"https://www.google.com/maps/dir/-32.882899,-68.83353/-32.883653,-68.832315/-32.884821,-68.829872/-32.881084,-68.832409","Link_Patrullaje_URL":"","Confiabilidad_leyenda":"Media (patrón moderado / posible dispersión)","Poligono_WKT":"POLYGON((-68.83353 -32.882899, -68.832315 -32.883653, -68.829872 -32.884821, -68.832409 -32.881084, -68.83353 -32.882899))","Centroide_lat":-32.883114250000006,"Centroide_lng":-68.8320315},{"Alerta_ID":"ALR_500m_23/08/2025_-32.86805_-68.82226_3 // Zona Confraternidad Ferroviaria 833","Fecha":"2025-08-23T03:00:00.000Z","Día":"Viernes (33%)","Franja":"🌤️ Mañana (33%)","Rango_horario_total":"08:05–17:20","Rango_operativo_SAT":"06:00–11:59","Radio_m":500,"Cantidad_eventos":3,"Comisaria":"Cria__4","Distrito":"Capital","Zona_centroide":"Confraternidad Ferroviaria 833","Calles_triangulacion":"Villagra Francisco 3242 / C Ferroviaria 764 / Villagra Francisco 3086","Link_GMaps_URL":"https://www.google.com/maps/dir/-32.867432,-68.821613/-32.867755,-68.823296/-32.868976,-68.821868","Link_Patrullaje_URL":"","Confiabilidad_leyenda":"Media (patrón moderado / posible dispersión)","Poligono_WKT":"POLYGON((-68.823296 -32.867755, -68.821868 -32.868976, -68.821613 -32.867432, -68.823296 -32.867755))","Centroide_lat":-32.86805433333333,"Centroide_lng":-68.82225899999999},{"Alerta_ID":"ALR_500m_20/08/2025_-32.89214_-68.85540_3 // Zona Arístides Villanueva 331","Fecha":"2025-08-20T03:00:00.000Z","Día":"Sábado (33%)","Franja":"☀️ Tarde (33%)","Rango_horario_total":"16:00–21:00","Rango_operativo_SAT":"12:00–17:59","Radio_m":500,"Cantidad_eventos":3,"Comisaria":"Cria__5","Distrito":"Capital","Zona_centroide":"Arístides Villanueva 331","Calles_triangulacion":"Olascoaga 808 / Olascoaga 605 / Arístides Villanueva 405","Link_GMaps_URL":"https://www.google.com/maps/dir/-32.891023,-68.854534/-32.893431,-68.854997/-32.891969,-68.856672","Link_Patrullaje_URL":"","Confiabilidad_leyenda":"Media (patrón moderado / posible dispersión)","Poligono_WKT":"POLYGON((-68.856672 -32.891969, -68.854997 -32.893431, -68.854534 -32.891023, -68.856672 -32.891969))","Centroide_lat":-32.892141,"Centroide_lng":-68.855401},{"Alerta_ID":"ALR_500m_22/08/2025_-32.90700_-68.86232_3 // Zona Juan B. Justo 1602","Fecha":"2025-08-22T03:00:00.000Z","Día":"Sábado (67%)","Franja":"🌙 Madrugada (33%)","Rango_horario_total":"04:00–08:00","Rango_operativo_SAT":"00:00–05:59","Radio_m":500,"Cantidad_eventos":3,"Comisaria":"Cria_27","Distrito":"Godoy Cruz","Zona_centroide":"Juan B. Justo 1602","Calles_triangulacion":"Pellegrini 1565 / Paso de los Andes 1898 / Colombia 1741","Link_GMaps_URL":"https://www.google.com/maps/dir/-32.908617,-68.862561/-32.90666,-68.860585/-32.905728,-68.863813","Link_Patrullaje_URL":"","Confiabilidad_leyenda":"Media (patrón moderado / posible dispersión)","Poligono_WKT":"POLYGON((-68.863813 -32.905728, -68.862561 -32.908617, -68.860585 -32.90666, -68.863813 -32.905728))","Centroide_lat":-32.90700166666667,"Centroide_lng":-68.86231966666666},{"Alerta_ID":"ALR_500m_27/08/2025_-32.90382_-68.87062_4 // Zona Talcahuano 2194","Fecha":"2025-08-27T03:00:00.000Z","Día":"Viernes (25%)","Franja":"☀️ Tarde (50%)","Rango_horario_total":"18:30–03:00","Rango_operativo_SAT":"12:00–17:59","Radio_m":500,"Cantidad_eventos":4,"Comisaria":"Cria_27","Distrito":"Godoy Cruz","Zona_centroide":"Talcahuano 2194","Calles_triangulacion":"Lamadrid 2013 / Talcahuano 2300 / Huarpes 2446","Link_GMaps_URL":"https://www.google.com/maps/dir/-32.905141,-68.86888/-32.905128,-68.86875/-32.902157,-68.871766/-32.90287,-68.873102","Link_Patrullaje_URL":"","Confiabilidad_leyenda":"Media (patrón moderado / posible dispersión)","Poligono_WKT":"POLYGON((-68.873102 -32.90287, -68.86888 -32.905141, -68.86875 -32.905128, -68.871766 -32.902157, -68.873102 -32.90287))","Centroide_lat":-32.903824,"Centroide_lng":-68.8706245},{"Alerta_ID":"ALR_500m_23/08/2025_-32.92982_-68.87222_5 // Zona Punta Arenas 699","Fecha":"2025-08-23T03:00:00.000Z","Día":"Sábado (40%)","Franja":"🌤️ Mañana (60%)","Rango_horario_total":"03:30–10:20","Rango_operativo_SAT":"06:00–11:59","Radio_m":500,"Cantidad_eventos":5,"Comisaria":"Cria_40","Distrito":"Godoy Cruz","Zona_centroide":"Punta Arenas 699","Calles_triangulacion":"Rio Salado / Monte Hermoso 803 / Salvador Arias 1926 / Presidente Sarmiento 75 / Calle sin nombre","Link_GMaps_URL":"https://www.google.com/maps/dir/-32.928841,-68.870447/-32.93158,-68.872283/-32.931291,-68.871765/-32.927576,-68.872593/-32.929824,-68.874032","Link_Patrullaje_URL":"","Confiabilidad_leyenda":"Media (patrón moderado / posible dispersión)","Poligono_WKT":"POLYGON((-68.874032 -32.929824, -68.872283 -32.93158, -68.871765 -32.931291, -68.870447 -32.928841, -68.872593 -32.927576, -68.874032 -32.929824))","Centroide_lat":-32.9298224,"Centroide_lng":-68.87222399999999},{"Alerta_ID":"ALR_500m_21/08/2025_-32.95055_-68.84303_3 // Zona Javier Morales 2074","Fecha":"2025-08-21T03:00:00.000Z","Día":"Jueves (67%)","Franja":"🌤️ Mañana (67%)","Rango_horario_total":"08:30–15:00","Rango_operativo_SAT":"06:00–11:59","Radio_m":500,"Cantidad_eventos":3,"Comisaria":"SC_GB","Distrito":"Godoy Cruz","Zona_centroide":"Javier Morales 2074","Calles_triangulacion":"Cervantes 2097 / Aristóbulo Del Valle 655 / Alem 2289","Link_GMaps_URL":"https://www.google.com/maps/dir/-32.950426,-68.845341/-32.947815,-68.841123/-32.953396,-68.842615","Link_Patrullaje_URL":"","Confiabilidad_leyenda":"Baja (disperso o baja frecuencia)","Poligono_WKT":"POLYGON((-68.845341 -32.950426, -68.842615 -32.953396, -68.841123 -32.947815, -68.845341 -32.950426))","Centroide_lat":-32.95054566666666,"Centroide_lng":-68.84302633333333}];
+  const DELITOS_DATA = [{"lat":-32.872752,"lng":-68.841552,"delito":"Av. Robo Agravado por el uso de arma de Blanca","jurisdiccion":"Cria__1","fecha":"2025-08-18T00:00:00.000Z"},{"lat":-32.885734,"lng":-68.842364,"delito":"Av. Hurto","jurisdiccion":"Cria__1","fecha":"2025-08-18T17:00:00.000Z"},{"lat":-32.842283,"lng":-68.812028,"delito":"Av. Robo Agravado por el uso de arma de Fuego","jurisdiccion":"Cria__1","fecha":"2025-08-26T09:20:00.000Z"},{"lat":-32.895655,"lng":-68.845022,"delito":"Av. Robo","jurisdiccion":"Cria__2","fecha":"2025-08-18T08:30:00.000Z"},{"lat":-32.88743,"lng":-68.834674,"delito":"Av. Robo","jurisdiccion":"Cria__2","fecha":"2025-08-18T22:20:00.000Z"},{"lat":-32.894911,"lng":-68.844305,"delito":"Av. Hurto","jurisdiccion":"Cria__2","fecha":"2025-08-20T12:15:00.000Z"},{"lat":-32.89504,"lng":-68.844487,"delito":"Av. Hurto","jurisdiccion":"Cria__2","fecha":"2025-08-20T12:15:00.000Z"},{"lat":-32.88909,"lng":-68.838913,"delito":"Av. Robo","jurisdiccion":"Cria__3","fecha":"2025-08-14T15:10:00.000Z"},{"lat":-32.882899,"lng":-68.83353,"delito":"Av. Robo","jurisdiccion":"Cria__3","fecha":"2025-08-15T22:30:00.000Z"},{"lat":-32.89264,"lng":-68.836297,"delito":"Av. Hurto","jurisdiccion":"Cria__3","fecha":"2025-08-15T23:15:00.000Z"},{"lat":-32.889452,"lng":-68.838329,"delito":"Av. Robo","jurisdiccion":"Cria__3","fecha":"2025-08-16T00:30:00.000Z"},{"lat":-32.883653,"lng":-68.832315,"delito":"Av. Robo","jurisdiccion":"Cria__3","fecha":"2025-08-16T01:30:00.000Z"},{"lat":-32.888357,"lng":-68.838806,"delito":"Av. Hurto","jurisdiccion":"Cria__3","fecha":"2025-08-16T16:00:00.000Z"},{"lat":-32.888233,"lng":-68.838533,"delito":"Av. Robo","jurisdiccion":"Cria__3","fecha":"2025-08-18T11:50:00.000Z"},{"lat":-32.887474,"lng":-68.830761,"delito":"Av. Hurto Agravado","jurisdiccion":"Cria__3","fecha":"2025-08-18T18:45:00.000Z"},{"lat":-32.88849,"lng":-68.836873,"delito":"Av. Robo","jurisdiccion":"Cria__3","fecha":"2025-08-20T07:00:00.000Z"},{"lat":-32.884821,"lng":-68.829872,"delito":"Av. Robo","jurisdiccion":"Cria__3","fecha":"2025-08-20T17:55:00.000Z"},{"lat":-32.881084,"lng":-68.832409,"delito":"Av. Hurto","jurisdiccion":"Cria__3","fecha":"2025-08-21T14:00:00.000Z"},{"lat":-32.88884,"lng":-68.837773,"delito":"Av. Hurto","jurisdiccion":"Cria__3","fecha":"2025-08-21T22:15:00.000Z"},{"lat":-32.893633,"lng":-68.834585,"delito":"Av. Hurto EGT","jurisdiccion":"Cria__3","fecha":"2025-08-22T11:50:00.000Z"},{"lat":-32.887421,"lng":-68.838093,"delito":"Av. Hurto","jurisdiccion":"Cria__3","fecha":"2025-08-22T20:20:00.000Z"},{"lat":-32.878445,"lng":-68.836185,"delito":"Av. Hurto","jurisdiccion":"Cria__3","fecha":"2025-08-24T12:00:00.000Z"},{"lat":-32.883877,"lng":-68.837494,"delito":"Av. Hurto","jurisdiccion":"Cria__3","fecha":"2025-08-26T04:30:00.000Z"},{"lat":-32.88773,"lng":-68.847302,"delito":"Av. Robo","jurisdiccion":"Cria__3","fecha":"2025-08-26T16:10:00.000Z"},{"lat":-32.887292,"lng":-68.836117,"delito":"Av. Hurto EGT","jurisdiccion":"Cria__3","fecha":"2025-08-26T17:30:00.000Z"},{"lat":-32.870063,"lng":-68.839984,"delito":"Av. Hurto","jurisdiccion":"Cria__4","fecha":"2025-08-14T09:20:00.000Z"},{"lat":-32.878475,"lng":-68.849499,"delito":"Av. Robo","jurisdiccion":"Cria__4","fecha":"2025-08-15T08:30:00.000Z"},{"lat":-32.873126,"lng":-68.838528,"delito":"Av. Robo","jurisdiccion":"Cria__4","fecha":"2025-08-18T19:00:00.000Z"},{"lat":-32.873117,"lng":-68.830109,"delito":"Av. Robo Agravado","jurisdiccion":"Cria__4","fecha":"2025-08-19T17:00:00.000Z"},{"lat":-32.862147,"lng":-68.83272,"delito":"Av. Robo Agravado por el uso de arma de Fuego","jurisdiccion":"Cria__4","fecha":"2025-08-22T01:50:00.000Z"},{"lat":-32.867432,"lng":-68.821613,"delito":"Av. Hurto","jurisdiccion":"Cria__4","fecha":"2025-08-22T11:05:00.000Z"},{"lat":-32.875572,"lng":-68.848775,"delito":"Av. Robo","jurisdiccion":"Cria__4","fecha":"2025-08-23T17:50:00.000Z"},{"lat":-32.872224,"lng":-68.830453,"delito":"Av. Hurto","jurisdiccion":"Cria__4","fecha":"2025-08-23T21:50:00.000Z"},{"lat":-32.867755,"lng":-68.823296,"delito":"Av. Robo","jurisdiccion":"Cria__4","fecha":"2025-08-23T22:15:00.000Z"},{"lat":-32.877258,"lng":-68.835292,"delito":"Av. Hurto","jurisdiccion":"Cria__4","fecha":"2025-08-24T08:30:00.000Z"},{"lat":-32.869885,"lng":-68.834685,"delito":"Av. Robo","jurisdiccion":"Cria__4","fecha":"2025-08-25T00:00:00.000Z"},{"lat":-32.868976,"lng":-68.821868,"delito":"Av. Robo Agravado","jurisdiccion":"Cria__4","fecha":"2025-08-27T20:20:00.000Z"},{"lat":-32.873442,"lng":-68.836455,"delito":"Av. Robo Agravado","jurisdiccion":"Cria__4","fecha":"2025-08-27T21:10:00.000Z"},{"lat":-32.891023,"lng":-68.854534,"delito":"Av. Hurto","jurisdiccion":"Cria__5","fecha":"2025-08-16T19:00:00.000Z"},{"lat":-32.893431,"lng":-68.854997,"delito":"Av. Robo Agravado","jurisdiccion":"Cria__5","fecha":"2025-08-20T04:20:00.000Z"},{"lat":-32.895769,"lng":-68.863355,"delito":"Av. Hurto","jurisdiccion":"Cria__5","fecha":"2025-08-22T21:00:00.000Z"},{"lat":-32.89601,"lng":-68.85367,"delito":"Av. Robo","jurisdiccion":"Cria__5","fecha":"2025-08-25T08:30:00.000Z"},{"lat":-32.891969,"lng":-68.856672,"delito":"Av. Hurto Agravado","jurisdiccion":"Cria__5","fecha":"2025-08-26T00:00:00.000Z"},{"lat":-32.864907,"lng":-68.855889,"delito":"Av. Hurto Agravado","jurisdiccion":"Cria__6","fecha":"2025-08-17T02:30:00.000Z"},{"lat":-32.881359,"lng":-68.857102,"delito":"Av. Robo","jurisdiccion":"Cria__6","fecha":"2025-08-25T23:20:00.000Z"},{"lat":-32.934769,"lng":-68.845057,"delito":"Av. Robo","jurisdiccion":"Cria__7","fecha":"2025-08-15T04:10:00.000Z"},{"lat":-32.942172,"lng":-68.854343,"delito":"Av. Robo Agravado","jurisdiccion":"Cria__7","fecha":"2025-08-16T04:30:00.000Z"},{"lat":-32.931428,"lng":-68.24813,"delito":"Av. Robo Agravado","jurisdiccion":"Cria__7","fecha":"2025-08-18T00:20:00.000Z"},{"lat":-32.933924,"lng":-68.847403,"delito":"Av. Robo","jurisdiccion":"Cria__7","fecha":"2025-08-19T00:30:00.000Z"},{"lat":-32.93769,"lng":-68.853169,"delito":"Av. Robo Agravado por ser en Poblado y en Banda","jurisdiccion":"Cria__7","fecha":"2025-08-19T04:20:00.000Z"},{"lat":-32.945116,"lng":-68.856351,"delito":"Av. Robo","jurisdiccion":"Cria__7","fecha":"2025-08-19T08:10:00.000Z"},{"lat":-32.937249,"lng":-68.853137,"delito":"Av. Hurto Agravado","jurisdiccion":"Cria__7","fecha":"2025-08-19T20:30:00.000Z"},{"lat":-32.925212,"lng":-68.84511,"delito":"Av. Hurto","jurisdiccion":"Cria__7","fecha":"2025-08-20T03:30:00.000Z"},{"lat":-32.908617,"lng":-68.862561,"delito":"Av. Robo Agravado","jurisdiccion":"Cria_27","fecha":"2025-08-16T07:00:00.000Z"},{"lat":-32.905141,"lng":-68.86888,"delito":"Av. Robo","jurisdiccion":"Cria_27","fecha":"2025-08-22T21:30:00.000Z"},{"lat":-32.90666,"lng":-68.860585,"delito":"Av. Robo Agravado","jurisdiccion":"Cria_27","fecha":"2025-08-22T23:40:00.000Z"},{"lat":-32.905728,"lng":-68.863813,"delito":"Av. Robo","jurisdiccion":"Cria_27","fecha":"2025-08-23T11:00:00.000Z"},{"lat":-32.905128,"lng":-68.86875,"delito":"Av. Robo Agravado por ser en Poblado y en Banda","jurisdiccion":"Cria_27","fecha":"2025-08-23T16:35:00.000Z"},{"lat":-32.902157,"lng":-68.871766,"delito":"Av. Hurto Agravado","jurisdiccion":"Cria_27","fecha":"2025-08-27T19:00:00.000Z"},{"lat":-32.870952,"lng":-68.881933,"delito":"Av. Hurto","jurisdiccion":"Cria_33","fecha":"2025-08-19T16:20:00.000Z"},{"lat":-32.869173,"lng":-68.863657,"delito":"Av. Robo Agravado","jurisdiccion":"Cria_33","fecha":"2025-08-22T00:45:00.000Z"},{"lat":-32.87206,"lng":-68.86865,"delito":"Av. Robo","jurisdiccion":"Cria_33","fecha":"2025-08-25T19:00:00.000Z"},{"lat":-32.865677,"lng":-68.878372,"delito":"Av. Hurto","jurisdiccion":"Cria_33","fecha":"2025-08-25T20:20:00.000Z"},{"lat":-32.860428,"lng":-68.865262,"delito":"Av. Robo Agravado por el uso de arma de Fuego","jurisdiccion":"Cria_33","fecha":"2025-08-28T01:30:00.000Z"},{"lat":-32.909184,"lng":-68.849207,"delito":"Av. Robo","jurisdiccion":"Cria_34","fecha":"2025-08-17T04:00:00.000Z"},{"lat":-32.920879,"lng":-68.85013,"delito":"Av. Robo","jurisdiccion":"Cria_34","fecha":"2025-08-21T14:30:00.000Z"},{"lat":-32.902521,"lng":-68.853472,"delito":"Av. Hurto EGT","jurisdiccion":"Cria_34","fecha":"2025-08-21T20:45:00.000Z"},{"lat":-32.920352,"lng":-68.844512,"delito":"Av. Robo","jurisdiccion":"Cria_34","fecha":"2025-08-22T07:00:00.000Z"},{"lat":-32.920922,"lng":-68.845447,"delito":"Av. Hurto Agravado","jurisdiccion":"Cria_34","fecha":"2025-08-26T04:40:00.000Z"},{"lat":-32.91333,"lng":-68.844775,"delito":"Av. Hurto","jurisdiccion":"Cria_34","fecha":"2025-08-26T20:10:00.000Z"},{"lat":-32.920806,"lng":-68.843502,"delito":"Av. Robo","jurisdiccion":"Cria_34","fecha":"2025-08-27T12:30:00.000Z"},{"lat":-32.949134,"lng":-68.823532,"delito":"Av. Robo Agravado por el uso de arma de Fuego","jurisdiccion":"Cria_37","fecha":"2025-08-18T11:00:00.000Z"},{"lat":-32.934363,"lng":-68.833937,"delito":"Av. Robo Agravado por el uso de arma de Fuego","jurisdiccion":"Cria_37","fecha":"2025-08-20T01:20:00.000Z"},{"lat":-32.948931,"lng":-68.82053,"delito":"Av. Robo Agravado por el uso de arma de Fuego","jurisdiccion":"Cria_37","fecha":"2025-08-20T23:55:00.000Z"},{"lat":-32.945123,"lng":-68.832302,"delito":"Av. Hurto Agravado","jurisdiccion":"Cria_37","fecha":"2025-08-23T11:05:00.000Z"},{"lat":-32.941827,"lng":-68.825387,"delito":"Av. Hurto","jurisdiccion":"Cria_37","fecha":"2025-08-26T09:50:00.000Z"},{"lat":-32.948989,"lng":-68.861557,"delito":"Av. Robo Agravado por el uso de arma de Fuego","jurisdiccion":"Cria_40","fecha":"2025-08-15T02:40:00.000Z"},{"lat":-32.942451,"lng":-68.862184,"delito":"Av. Hurto","jurisdiccion":"Cria_40","fecha":"2025-08-17T15:40:00.000Z"},{"lat":-32.928841,"lng":-68.870447,"delito":"Av. Robo Agravado por el uso de arma de Fuego","jurisdiccion":"Cria_40","fecha":"2025-08-19T06:30:00.000Z"},{"lat":-32.93158,"lng":-68.872283,"delito":"Av. Robo Agravado por el uso de arma de Fuego","jurisdiccion":"Cria_40","fecha":"2025-08-23T10:00:00.000Z"},{"lat":-32.931291,"lng":-68.871765,"delito":"Av. Robo Agravado por el uso de arma de Fuego","jurisdiccion":"Cria_40","fecha":"2025-08-23T10:20:00.000Z"},{"lat":-32.941061,"lng":-68.871379,"delito":"Av. Robo","jurisdiccion":"Cria_40","fecha":"2025-08-23T13:30:00.000Z"},{"lat":-32.927576,"lng":-68.872593,"delito":"Av. Hurto","jurisdiccion":"Cria_40","fecha":"2025-08-25T03:30:00.000Z"},{"lat":-32.929824,"lng":-68.874032,"delito":"Av. Robo Agravado","jurisdiccion":"Cria_40","fecha":"2025-08-25T13:20:00.000Z"},{"lat":-32.915558,"lng":-68.870634,"delito":"Av. Robo","jurisdiccion":"Cria_50","fecha":"2025-08-15T03:00:00.000Z"},{"lat":-32.930378,"lng":-68.888548,"delito":"Av. Hurto","jurisdiccion":"Cria_50","fecha":"2025-08-17T10:50:00.000Z"},{"lat":-32.90869,"lng":-68.880083,"delito":"Av. Robo","jurisdiccion":"Cria_50","fecha":"2025-08-19T15:30:00.000Z"},{"lat":-32.90287,"lng":-68.873102,"delito":"Av. Robo Agravado por el uso de arma de Blanca","jurisdiccion":"Cria_50","fecha":"2025-08-28T06:00:00.000Z"},{"lat":-32.954748,"lng":-68.833986,"delito":"Av. Robo","jurisdiccion":"Cria_52","fecha":"2025-08-20T11:20:00.000Z"},{"lat":-32.886952,"lng":-68.905993,"delito":"Av. Robo","jurisdiccion":"Cria_59","fecha":"2025-08-14T18:50:00.000Z"},{"lat":-32.892981,"lng":-68.909617,"delito":"Av. Hurto","jurisdiccion":"Cria_59","fecha":"2025-08-21T04:30:00.000Z"},{"lat":-32.886948,"lng":-68.894307,"delito":"Av. Robo","jurisdiccion":"Cria_59","fecha":"2025-08-22T03:00:00.000Z"},{"lat":-32.887784,"lng":-68.901259,"delito":"Av. Robo Agravado por el uso de arma de Blanca","jurisdiccion":"Cria_59","fecha":"2025-08-24T06:30:00.000Z"},{"lat":-32.950426,"lng":-68.845341,"delito":"Av. Robo Agravado por el uso de arma de Blanca","jurisdiccion":"SC_GB","fecha":"2025-08-18T11:30:00.000Z"},{"lat":-32.941205,"lng":-68.841391,"delito":"Av. Robo","jurisdiccion":"SC_GB","fecha":"2025-08-20T16:00:00.000Z"},{"lat":-32.947815,"lng":-68.841123,"delito":"Av. Robo","jurisdiccion":"SC_GB","fecha":"2025-08-21T10:45:00.000Z"},{"lat":-32.953396,"lng":-68.842615,"delito":"Av. Robo","jurisdiccion":"SC_GB","fecha":"2025-08-21T18:00:00.000Z"},{"lat":-32.905625,"lng":-68.838153,"delito":"Av. Hurto Agravado","jurisdiccion":"SC_GB","fecha":"2025-08-26T12:00:00.000Z"},{"lat":-32.932317,"lng":-68.793111,"delito":"Av. Robo","jurisdiccion":"SC_ZIM","fecha":"2025-08-15T17:30:00.000Z"},{"lat":-32.933447,"lng":-68.82576,"delito":"Av. Robo Agravado por el uso de arma de Fuego","jurisdiccion":"SC_ZIM","fecha":"2025-08-27T21:00:00.000Z"}]; // >>> AJUSTE: delitos vienen de hoja ALERTAS
+
+  // >>> AJUSTE: inicializar filtro de delitos ANTES de usar
+  let filteredDelitosDays = Array.isArray(DELITOS_DATA) ? DELITOS_DATA.slice() : [];
+
+  // ===== util =====
+  const fmtFecha = iso => {
+    if (!iso) return '';
+    try { const d = new Date(iso); return d.toLocaleDateString('es-AR') + ' ' + d.toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'}); } catch(e){ return ''; }
+  };
+  const openURL = (u) => window.open(u, "_blank");
+  const isValidDate = (d) => d && !isNaN(+new Date(d));
+
+  // ===== filtros dinámicos =====
+  const fComis = document.getElementById('fComis');
+  const uniq = (arr) => [...new Set(arr)].filter(Boolean).sort();
+  uniq(DATA.map(r => r.Comisaria)).forEach(v => fComis.innerHTML += '<option>'+v+'</option>');
+
+  document.getElementById('fDesde').addEventListener('change', renderAll);
+  document.getElementById('fHasta').addEventListener('change', renderAll);
+  fComis.addEventListener('change', renderAll);
+  document.getElementById('fFranja').addEventListener('change', renderAll);
+
+  // >>> AJUSTE: filtro de franja robusto (domina Madrugada/Mañana/Tarde/Noche en textos compuestos)
+  function filterRows() {
+    const dDesde = document.getElementById('fDesde').value;
+    const dHasta = document.getElementById('fHasta').value;
+    const comis  = document.getElementById('fComis').value || '';
+    const franja = document.getElementById('fFranja').value || '';
+
+    const norm = s => String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+    const canonical = s => {
+      const t = norm(s);
+      if (t.includes('madrug')) return 'madrugada';
+      if (t.includes('manana') || t.includes('mañana')) return 'mañana';
+      if (t.includes('tarde'))  return 'tarde';
+      if (t.includes('noche'))  return 'noche';
+      return '';
+    };
+
+    return DATA.filter(r => {
+      if (dDesde) { if (!r.Fecha || new Date(r.Fecha) < new Date(dDesde)) return false; }
+      if (dHasta) { if (!r.Fecha || new Date(r.Fecha) > new Date(dHasta + 'T23:59:59')) return false; }
+      if (comis && r.Comisaria !== comis) return false;
+      if (franja) {
+        const can = canonical(r.Franja || '');
+        if (!can || canonical(franja) !== can) return false;
+      }
+      return true;
+    });
+  }
+
+  // ===== mapa =====
+  let map, baseOSM, sat, roads, heatLayer, centroidLayer, polygonLayer, eventsLayer, circleLayer, delitosLayer;
+  initMap();
+
+  function initMap(){
+    map = L.map('map').setView([-32.889, -68.845], 12);
+    baseOSM = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+
+    // >>> AJUSTE: Panes con z-index para que polígonos no tapen tooltips
+    map.createPane('pane-polys');     map.getPane('pane-polys').style.zIndex = 200; map.getPane('pane-polys').style.pointerEvents = 'none';
+    map.createPane('pane-circles');   map.getPane('pane-circles').style.zIndex = 210;
+    map.createPane('pane-events');    map.getPane('pane-events').style.zIndex = 220;
+    map.createPane('pane-delitos');   map.getPane('pane-delitos').style.zIndex = 230;
+    map.createPane('pane-centroids'); map.getPane('pane-centroids').style.zIndex = 300;
+
+    // Satélite + Calles (Google Hybrid)
+    sat   = L.tileLayer('https://{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {maxZoom: 20, subdomains:['mt0','mt1','mt2','mt3']});
+    roads = L.tileLayer('https://{s}.google.com/vt/lyrs=h&x={x}&y={y}&z={z}', {maxZoom: 20, subdomains:['mt0','mt1','mt2','mt3']});
+
+    document.getElementById('btnBase').onclick   = ()=>{ map.addLayer(baseOSM); map.removeLayer(sat); map.removeLayer(roads); };
+    document.getElementById('btnHybrid').onclick = ()=>{ map.removeLayer(baseOSM); sat.addTo(map); roads.addTo(map); };
+
+    document.getElementById('btnHeat').onclick = ()=>{
+      if (heatLayer) { map.removeLayer(heatLayer); heatLayer=null; }
+      else { heatLayer = L.heatLayer(buildHeatDataDelitos(filteredDelitosDays), {radius:25, blur:15, maxZoom:18}).addTo(map); }
+    };
+    document.getElementById('btnPolys').onclick = ()=>{
+      if (!polygonLayer) return;
+      if (map.hasLayer(polygonLayer)) map.removeLayer(polygonLayer); else polygonLayer.addTo(map);
+    };
+    document.getElementById('btnCircles').onclick = ()=>{
+      if (!circleLayer) return;
+      if (map.hasLayer(circleLayer)) map.removeLayer(circleLayer); else circleLayer.addTo(map);
+    };
+    document.getElementById('btnDelitos').onclick = ()=>{
+      if (!delitosLayer) delitosLayer = makeDelitosLayer(filteredDelitosDays); // >>> AJUSTE: crear si no existe
+      if (map.hasLayer(delitosLayer)) map.removeLayer(delitosLayer); else delitosLayer.addTo(map);
+    };
+    document.getElementById('btn7d').onclick = ()=>{ setDelitosDays(7); };
+    document.getElementById('btn15d').onclick = ()=>{ setDelitosDays(15); };
+
+    renderMap(filterRows());
+  }
+
+  // ===== Delitos de Estudio =====
+  function setDelitosDays(days){
+    if (!DELITOS_DATA || !DELITOS_DATA.length) return;
+    const now = new Date();
+    filteredDelitosDays = DELITOS_DATA.filter(p => {
+      if (!p || !isFinite(p.lat) || !isFinite(p.lng)) return false;
+      if (!p.fecha || !isValidDate(p.fecha)) return true;
+      const d = new Date(p.fecha);
+      const diff = (now - d) / (1000*60*60*24);
+      return diff <= days;
+    });
+    if (delitosLayer && map.hasLayer(delitosLayer)) {
+      map.removeLayer(delitosLayer);
+      delitosLayer = makeDelitosLayer(filteredDelitosDays).addTo(map);
+    } else {
+      delitosLayer = makeDelitosLayer(filteredDelitosDays);
+    }
+    if (heatLayer && map.hasLayer(heatLayer)) {
+      map.removeLayer(heatLayer);
+      heatLayer = L.heatLayer(buildHeatDataDelitos(filteredDelitosDays), {radius:25, blur:15, maxZoom:18}).addTo(map);
+    }
+  }
+
+  function buildHeatDataDelitos(arr){
+    return (arr||[]).filter(p => isFinite(p.lat) && isFinite(p.lng)).map(p => [p.lat, p.lng, 1]);
+  }
+
+  function makeDelitosLayer(arr){
+    const g = L.layerGroup();
+    (arr||[]).forEach(p => {
+      if (!isFinite(p.lat) || !isFinite(p.lng)) return;
+      const t = '<b>' + (p.jurisdiccion||'') + '</b> — ' + (p.delito||'') + (p.fecha? ('<br><i>'+fmtFecha(p.fecha)+'</i>') : '');
+      L.circleMarker([p.lat, p.lng], {
+        radius:3, color:'#c0392b', weight:1, fillColor:'#e74c3c', fillOpacity:.8,
+        pane:'pane-delitos' // >>> AJUSTE
+      })
+      .bindTooltip(t, {direction:'top', offset:[0,-6]})
+      .addTo(g);
+    });
+    return g;
+  }
+
+  function renderMap(arr){
+    // limpiar capas previas
+    if (centroidLayer) { map.removeLayer(centroidLayer); }
+    if (polygonLayer)  { map.removeLayer(polygonLayer); }
+    if (eventsLayer)   { map.removeLayer(eventsLayer); }
+    if (circleLayer)   { map.removeLayer(circleLayer); }
+    if (delitosLayer)  { map.removeLayer(delitosLayer); }
+    if (heatLayer)     { map.removeLayer(heatLayer); heatLayer=null; }
+
+    centroidLayer = L.layerGroup().addTo(map);
+    polygonLayer  = L.layerGroup().addTo(map);
+    eventsLayer   = L.layerGroup().addTo(map);
+    circleLayer   = L.layerGroup().addTo(map);
+    delitosLayer  = makeDelitosLayer(filteredDelitosDays); // preparada para toggle
+
+    const bounds = [];
+
+    arr.forEach((r) => {
+      // Polígono desde WKT — pane al fondo, sin eventos
+      if (r.Poligono_WKT) {
+        try {
+          const gj = wellknown.parse(r.Poligono_WKT);
+          const poly = L.geoJSON(gj, {style:{color:'#0d6efd', weight:2, fillOpacity:.05}, interactive:false, pane:'pane-polys'}).addTo(polygonLayer); // >>> AJUSTE
+          try { bounds.push(poly.getBounds()); } catch(e){}
+        } catch(e){}
+      }
+
+      // Centroides + Tooltip
+      if (isFinite(r.Centroide_lat) && isFinite(r.Centroide_lng)) {
+        const p = L.circleMarker([r.Centroide_lat, r.Centroide_lng], {
+          radius:6, color:'#0d6efd', weight:2, fillColor:'#0d6efd', fillOpacity:.7, pane:'pane-centroids' // >>> AJUSTE
+        })
+        .bindTooltip(buildTooltip(r), {direction:'top', offset:[0,-6]})
+        .addTo(centroidLayer);
+        bounds.push(L.latLngBounds([ [r.Centroide_lat, r.Centroide_lng], [r.Centroide_lat, r.Centroide_lng] ]));
+
+        // Círculo por centroide (Radio_m o 450m)
+        const rad = (Number(r.Radio_m)||0) > 0 ? Number(r.Radio_m) : 450;
+        L.circle([r.Centroide_lat, r.Centroide_lng], {radius: rad, color:'#0d6efd', weight:1, fillOpacity:0.03, interactive:false, pane:'pane-circles'}).addTo(circleLayer); // >>> AJUSTE
+      }
+
+      // Eventos (si tu hoja trae Eventos_puntos en otra columna y querés usarlos)
+      if (r.Eventos_puntos) {
+        const pts = String(r.Eventos_puntos).split(/[|;]+/).map(s => s.trim()).filter(Boolean);
+        pts.forEach(pt=>{
+          const nums = pt.match(/-?d+(?:.d+)?/g);
+          if (!nums || nums.length<2) return;
+          const la = Number(nums[0]), ln = Number(nums[1]);
+          if (isFinite(la) && isFinite(ln)) {
+            L.circleMarker([la,ln], {radius:3, color:'#c0392b', weight:1, fillColor:'#e74c3c', fillOpacity:.6, pane:'pane-events'}).addTo(eventsLayer); // >>> AJUSTE
+          }
+        });
+      }
+    });
+
+    // ajustar vista
+    if (bounds.length) {
+      const all = bounds.reduce((acc,b)=> acc ? acc.extend(b) : b, null);
+      if (all) map.fitBounds(all.pad(0.15));
+    }
+  }
+
+  function buildTooltip(r){
+    const zona = r.Zona_centroide || '';
+    const calles = r.Calles_triangulacion || '';
+    const comis = [r.Comisaria, r.Distrito].filter(Boolean).join(' / ');
+    const rangoOp = r.Rango_operativo_SAT || r.Rango_horario_total || '';
+    const confL = r.Confiabilidad_leyenda ? ('<br><b>Confiabilidad:</b> ' + r.Confiabilidad_leyenda) : '';
+    const linkPat = r.Link_Patrullaje_URL ? ('<br><b>Patrullaje:</b> <a href="'+r.Link_Patrullaje_URL+'" target="_blank">Ver</a>') : '';
+    return `<div><b>${comis}</b><br>
+    <b>Zona:</b> ${zona}<br>
+    <b>Polígono:</b> ${calles}<br>
+    <b>Horario operativo:</b> ${rangoOp}<br>
+    <b>Radio:</b> ${r.Radio_m || ''} m · <b>Eventos:</b> ${r.Cantidad_eventos || 0}${confL}${linkPat}</div>`;
+  }
+
+  // ===== Tabla + acciones (WA & PDF) =====
+  const TB = document.getElementById('tbody');
+
+  function renderTable(arr){
+    TB.innerHTML = '';
+    arr.forEach((r, idx) => {
+      const link = r.Link_GMaps_URL ? `<a href="${r.Link_GMaps_URL}" target="_blank">Mapa</a>` : '';
+      const linkPat = r.Link_Patrullaje_URL ? `<a href="${r.Link_Patrullaje_URL}" target="_blank">Patrullaje</a>` : '';
+      const btnWA  = `<button class="btn btn-sm btn-whatsapp" onclick="shareWA(${idx})">WhatsApp</button>`;
+      const btnPDF = `<button class="btn btn-sm btn-outline-dark" onclick="makePDF(${idx})">PDF</button>`;
+      const rangoOp = r.Rango_operativo_SAT || r.Rango_horario_total || '';
+      TB.innerHTML += `
+        <tr>
+          <td>${r.Comisaria}</td>
+          <td>${r.Distrito}</td>
+          <td>${r.Zona_centroide}</td>
+          <td>${r.Franja}</td>
+          <td>${rangoOp}</td>
+          <td>${r.Radio_m || ''}</td>
+          <td>${r.Cantidad_eventos || 0}</td>
+          <td class="d-flex gap-1 flex-wrap">${link} ${linkPat} ${btnWA} ${btnPDF}</td>
+        </tr>`;
+    });
+  }
+
+  function renderAll(){
+    const arr = filterRows();
+    renderMap(arr);
+    renderTable(arr);
+    const kA = arr.length;
+    const kE = arr.reduce((a,r)=> a + (Number(r.Cantidad_eventos)||0), 0);
+    document.getElementById('kpiAlertas').textContent = kA;
+    document.getElementById('kpiEventos').textContent = kE;
+  }
+
+  renderAll();
+
+  // ===== WhatsApp por fila =====
+  window.shareWA = function(idx){
+    const arr = filterRows();
+    const r = arr[idx];
+    if (!r) return;
+    const chip  = [r.Comisaria, r.Distrito].filter(Boolean).join(' / ');
+    const zona  = r.Zona_centroide || '';
+    const pol   = r.Calles_triangulacion || '';
+    const rangoOp = r.Rango_operitivo_SAT || r.Rango_horario_total || '';
+    const link  = r.Link_GMaps_URL || r.Link_Patrullaje_URL || '';
+    const confL = r.Confiabilidad_leyenda ? (' — ' + r.Confiabilidad_leyenda) : '';
+    const msg = [
+      '🛡️ *PATRULLAJE SAT*  【*' + chip + '*】',
+      '*' + (r.Día||'') + '* / *' + (r.Franja||'') + '*  (' + (rangoOp||'s/d') + ') · *Radio ' + (r.Radio_m||0) + ' m*' + confL,
+      '📍 *Zona:* *' + zona + '*',
+      '🛣️ *Polígono:* ' + pol,
+      (link ? ('🔗 ' + link) : '')
+    ].filter(Boolean).join('%0A');
+
+    const extra = [
+      '',
+      '📝 Directiva:',
+      'Patrullar cada 20 min con detención breve y balizas encendidas.',
+      '',
+      '━━━━━━━━━━',
+      '⚠️ Recuerda patrullar a 20 km/h y reportar novedades en SAT y a tu Superior'
+    ].join('%0A');
+
+    window.open('https://wa.me/?text=' + encodeURI(msg + extra), '_blank');
+  };
+
+  // ===== PDF por fila =====
+  window.makePDF = async function(idx){
+    const arr = filterRows();
+    const r = arr[idx];
+    if (!r) return;
+    const rangoOp = r.Rango_operativo_SAT || r.Rango_horario_total || '';
+    const confL = r.Confiabilidad_leyenda ? ('<div><b>Confiabilidad:</b> '+r.Confiabilidad_leyenda+'</div>') : '';
+    const box = document.createElement('div');
+    box.style.position='fixed'; box.style.top='-9999px'; box.style.left='-9999px';
+    box.style.width='600px'; box.style.padding='16px'; box.style.background='#fff'; box.style.border='1px solid #ddd';
+    box.innerHTML = `
+      <h5>SAT – Sistema de Análisis Territorial</h5>
+      <div><b>Comisaría/Distrito:</b> ${[r.Comisaria,r.Distrito].filter(Boolean).join(' / ')}</div>
+      <div><b>Zona:</b> ${r.Zona_centroide}</div>
+      <div><b>Polígono:</b> ${r.Calles_triangulacion}</div>
+      <div><b>Horario operativo:</b> ${rangoOp}</div>
+      <div><b>Radio (m):</b> ${r.Radio_m || ''} · <b>Eventos:</b> ${r.Cantidad_eventos || 0}</div>
+      <div><b>Mapa:</b> ${r.Link_GMaps_URL ? r.Link_GMaps_URL : (r.Link_Patrullaje_URL ? r.Link_Patrullaje_URL : '(s/d)')} </div>
+      ${confL}
+      <br>
+      <div>📝 <b>Directiva:</b><br>Patrullar cada 20 min con detención breve y balizas encendidas.</div>
+      <div>━━━━━━━━━━</div>
+      <div>⚠️ Recuerda patrullar a 20 km/h y reportar novedades en SAT y a tu Superior</div>
+      <br><div class="small">© SAT – Oficina Virtual de Estadísticas y Análisis Delictual y Operacional</div>
+    `;
+    document.body.appendChild(box);
+    const canvas = await html2canvas(box);
+    document.body.removeChild(box);
+    const imgData = canvas.toDataURL('image/png');
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF('p','pt','a4');
+    const pageW = pdf.internal.pageSize.getWidth();
+    const ratio = (pageW - 40) / canvas.width;
+    pdf.addImage(imgData, 'PNG', 20, 20, canvas.width*ratio, canvas.height*ratio);
+    pdf.save('SAT_Patrullaje_'+(r.Comisaria||'')+'_'+(r.Zona_centroide||'')+'.pdf');
+  };
+  </script>
+
+</body>
+</html>
